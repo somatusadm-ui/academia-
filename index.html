@@ -37300,15 +37300,29 @@ function relHtml(){
   var _ma=mesAtualRel.split("/"),_rm=String(+_ma[0]).padStart(2,"0"),_ra=_ma[1];
   var pfxRel=_ra+"-"+_rm+"-";
   
+  // Meses com QUALQUER lancamento (pagamentos, despesas, matriculas, aulas experimentais)
+  // + o mes seguinte ao ultimo mes com lancamento (ex.: dados ate out/2026 -> mostra ate nov/2026)
+  var ym_rel=new Set();
+  function _addYM(dt){if(dt&&typeof dt==="string"&&/^\d{4}-\d{2}/.test(dt))ym_rel.add(dt.substring(0,7));}
+  (D.pag||[]).forEach(function(p){_addYM(p.data);});
+  (D.desp||[]).forEach(function(d){_addYM(d.data);});
+  (D.exp||[]).forEach(function(e){_addYM(e.data);});
+  try{todosObj().forEach(function(a){_addYM(a.dataMatricula);});}catch(e){}
+  var _ymArr=Array.from(ym_rel).sort();
+  if(_ymArr.length){
+    var _ult=_ymArr[_ymArr.length-1].split("-"),_um=+_ult[1]+1,_ua=+_ult[0];
+    if(_um>12){_um=1;_ua++;}
+    ym_rel.add(_ua+"-"+String(_um).padStart(2,"0"));
+  }
   var opts_rel=new Set();
-  D.pag.forEach(function(p){if(p.data&&p.data.length>=7){var m=p.data.substring(0,7);opts_rel.add(m.substring(5)+"/"+m.substring(0,4));}});
-  D.desp.forEach(function(d){if(d.data&&d.data.length>=7){var m=d.data.substring(0,7);opts_rel.add(m.substring(5)+"/"+m.substring(0,4));}});
-  // Sempre inclui o proximo mes
-  var _drn=new Date(),_rnm=_drn.getMonth()+2,_rna=_drn.getFullYear();if(_rnm>12){_rnm=1;_rna++;}
-  opts_rel.add(String(_rnm).padStart(2,"0")+"/"+_rna);
-
-  var opts_array=Array.from(opts_rel).sort().reverse();
-  if(opts_array.length===0){opts_array=[mesAtualRel];}
+  ym_rel.forEach(function(m){opts_rel.add(m.substring(5)+"/"+m.substring(0,4));});
+  // Garante que o mes selecionado sempre exista na lista
+  opts_rel.add(mesAtualRel);
+  // Ordena por ANO e depois MES (mais recente primeiro)
+  var opts_array=Array.from(opts_rel).sort(function(a,b){
+    var pa=a.split("/"),pb=b.split("/");
+    return (+pb[1]*100+ +pb[0])-(+pa[1]*100+ +pa[0]);
+  });
   
   var mesesNomes=["","Jan","Fev","Mar","Abr","Mai","Jun","Jul","Ago","Set","Out","Nov","Dez"];
   var opts_rel_html="";
