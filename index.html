@@ -6,7 +6,6 @@
 <title>Academia — Gestão v6</title>
 <!-- ⚡ OTIMIZAÇÃO: Preload de recursos críticos para parallelizar -->
 <link rel="preload" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@2.44.0/tabler-icons.min.css" as="style">
-<link rel="preload" href="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js" as="script">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@2.44.0/tabler-icons.min.css">
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
@@ -33956,9 +33955,22 @@ function horaDoSheets(vs){
   _tot=Math.round(_tot/15)*15;_tot=((_tot%1440)+1440)%1440;
   return String(Math.floor(_tot/60)).padStart(2,"0")+":"+String(_tot%60).padStart(2,"0");
 }
+// Timeout por pedido: evita que uma aba travada deixe o app carregando para sempre
+function _abortSig(ms){var c=new AbortController();setTimeout(function(){try{c.abort();}catch(_e){}},ms);return c.signal;}
+// Tenta ate 4 vezes (espera crescente) antes de desistir; so entao devolve null (aba "nao carregou")
 async function loadAba(aba){
+  var esperas=[0,2500,6000,12000];
+  for(var t=0;t<esperas.length;t++){
+    if(esperas[t])await new Promise(function(r){setTimeout(r,esperas[t]+Math.random()*1500);});
+    var res=await _loadAbaOnce(aba);
+    if(res!==null)return res;
+    console.warn("loadAba: nova tentativa para",aba,"("+(t+1)+"/"+esperas.length+")");
+  }
+  return null;
+}
+async function _loadAbaOnce(aba){
   try{
-    var r=await fetch(SURL+"?aba="+encodeURIComponent(aba)+"&token="+encodeURIComponent(STOKEN),{mode:"cors",headers:{"Accept":"application/json"}});
+    var r=await fetch(SURL+"?aba="+encodeURIComponent(aba)+"&token="+encodeURIComponent(STOKEN),{mode:"cors",headers:{"Accept":"application/json"},signal:_abortSig(45000)});
     if(!r.ok)throw new Error("HTTP "+r.status);
     var rows=await r.json();
     if(!Array.isArray(rows)||rows.length<2)return[];
@@ -34066,7 +34078,14 @@ function ensureCaixaMes(){
   });
 }
 
-async function syncAll(){
+// Evita recargas sobrepostas (cada uma dispara dezenas de pedidos ao Apps Script)
+var _syncPromise=null;
+function syncAll(){
+  if(_syncPromise)return _syncPromise;
+  _syncPromise=_syncAllImpl().then(function(v){_syncPromise=null;return v;},function(e){_syncPromise=null;throw e;});
+  return _syncPromise;
+}
+async function _syncAllImpl(){
   syncing=true;
   showLov(true);
   var cats=[
@@ -34115,8 +34134,20 @@ var abas=[
   "aulaslilian"
 ];
   // ⚡ OTIMIZAÇÃO: Carregar TODAS as abas em paralelo com Promise.all() ao invés de sequencial
-  var promises=abas.map(function(aba){return loadAba(aba);});
-  var results=await Promise.all(promises.map(function(p){return p.catch(function(){return null;});}));
+  // O Apps Script aceita ~30 execucoes simultaneas (somando TODOS os usuarios): 20 pedidos por
+  // vez, em 2 computadores, estourava o limite. Agora no maximo 4 por vez, essenciais primeiro.
+  var results=new Array(abas.length);
+  var _prio=["matriculas","pagamentos","caixa","cancelados","historico","ponto"];
+  var _ordem=abas.map(function(_a,k){return k;});
+  _ordem.sort(function(a,b){var pa=_prio.indexOf(abas[a]),pb=_prio.indexOf(abas[b]);if(pa<0)pa=99;if(pb<0)pb=99;return (pa-pb)||(a-b);});
+  var _pos=0;
+  async function _worker(){
+    while(_pos<_ordem.length){
+      var idx=_ordem[_pos++];
+      try{results[idx]=await loadAba(abas[idx]);}catch(_e){results[idx]=null;}
+    }
+  }
+  await Promise.all([_worker(),_worker(),_worker(),_worker()]);
   _abasFalha=[];
   for(var i=0;i<cats.length;i++){
     // null = erro de rede/backend; [] = aba vazia mas carregada OK
